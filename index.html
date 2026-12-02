@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>0050 盯盤小幫手</title>
+  <!-- 桌面圖示設定 (使用內嵌 SVG 圖示，免額外圖片檔) -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231e293b'/><text x='50' y='65' font-size='48' text-anchor='middle' fill='%2338bdf8' font-family='sans-serif' font-weight='bold'>50</text></svg>">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231e293b'/><text x='50' y='65' font-size='48' text-anchor='middle' fill='%2338bdf8' font-family='sans-serif' font-weight='bold'>50</text></svg>">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+    .app-card { background: #1e293b; width: 100%; max-width: 400px; border-radius: 24px; padding: 28px; box-shadow: 0 20px 40px rgba(0,0,0,0.4); border: 1px solid #334155; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .badge { background: #0284c7; color: #fff; padding: 4px 12px; border-radius: 99px; font-size: 13px; font-weight: bold; }
+    .price-box { text-align: center; background: #0f172a; padding: 24px; border-radius: 18px; margin-bottom: 24px; border: 1px solid #334155; }
+    .stock-name { color: #94a3b8; font-size: 15px; margin-bottom: 6px; }
+    .current-price { font-size: 48px; font-weight: 800; color: #38bdf8; letter-spacing: -1px; }
+    .update-time { color: #64748b; font-size: 12px; margin-top: 8px; }
+    .control-group { margin-bottom: 18px; }
+    label { display: block; color: #cbd5e1; font-size: 14px; margin-bottom: 8px; }
+    input { width: 100%; padding: 14px; border-radius: 12px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 18px; font-weight: bold; }
+    .btn { width: 100%; padding: 16px; border-radius: 14px; border: none; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.2s; margin-bottom: 10px; }
+    .btn-primary { background: #38bdf8; color: #0f172a; }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-active { background: #10b981; color: #fff; }
+    .btn-test { background: #334155; color: #e2e8f0; font-size: 14px; padding: 12px; }
+    .status-bar { text-align: center; font-size: 13px; color: #94a3b8; margin-top: 12px; min-height: 20px; }
+    .alert-hit { animation: pulse 1s infinite; border-color: #ef4444 !important; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+  </style>
+</head>
+<body>
+  <div class="app-card" id="card">
+    <div class="header">
+      <h2 style="margin:0; font-size:20px;">📈 0050 盯盤雷達</h2>
+      <span class="badge" id="modeBadge">待機中</span>
+    </div>
+
+    <div class="price-box">
+      <div class="stock-name">元大台灣50 (0050.TW)</div>
+      <div class="current-price" id="priceDisplay">--.--</div>
+      <div class="update-time" id="timeDisplay">尚未更新報價</div>
+    </div>
+
+    <div class="control-group">
+      <label for="targetInput">設定目標買進價（低於或等於此價格通知）：</label>
+      <input type="number" id="targetInput" value="92.0" step="0.1">
+    </div>
+
+    <button class="btn btn-primary" id="toggleBtn" onclick="toggleMonitor()">開始自動盯盤</button>
+    <button class="btn btn-test" onclick="testAlert()">🔔 測試通知與提示音</button>
+
+    <div class="status-bar" id="statusText">點擊上方按鈕開啟通知權限並開始監控</div>
+  </div>
+
+  <script>
+    let isMonitoring = false;
+    let timer = null;
+    let hasAlerted = false;
+
+    // 產生清脆提示音 (免外部音效檔)
+    function playBeep() {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.3);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.12);
+        osc.stop(ctx.currentTime + i * 0.12 + 0.3);
+      });
+    }
+
+    function sendNotification(title, body) {
+      playBeep();
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(title, { body });
+      }
+      document.getElementById('card').classList.add('alert-hit');
+    }
+
+    function testAlert() {
+      if ("Notification" in window && Notification.permission !== "granted") {
+        Notification.requestPermission();
+      }
+      sendNotification("🚨 測試成功！", "當 0050 跌破目標價時，手機就會這樣通知你！");
+      document.getElementById('statusText').innerText = "✅ 已發送測試通知與提示音";
+      setTimeout(() => document.getElementById('card').classList.remove('alert-hit'), 3000);
+    }
+
+    async function fetchPrice() {
+      const target = parseFloat(document.getElementById('targetInput').value);
+      document.getElementById('statusText').innerText = "正在抓取最新報價...";
+      try {
+        // 透過公開代理抓取 Yahoo Finance 0050 即時報價
+        const url = `https://api.allorigins.win/get?url=${encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/0050.TW?interval=1m&range=1d')}`;
+        const res = await fetch(url);
+        const json = await res.json();
+        const data = JSON.parse(json.contents);
+        const price = data.chart.result[0].meta.regularMarketPrice;
+
+        document.getElementById('priceDisplay').innerText = price.toFixed(2);
+        const now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+        document.getElementById('timeDisplay').innerText = `最後更新：${now}（每 30 秒自動刷新）`;
+
+        if (price <= target) {
+          document.getElementById('statusText').innerHTML = `<span style="color:#f87171;font-weight:bold;">🔥 已觸發！目前 ${price} ≤ 目標 ${target} 元</span>`;
+          if (!hasAlerted) {
+            sendNotification("🚨 0050 到價通知！", `目前價格 ${price} 元，已來到設定買點（≤ ${target} 元）`);
+            hasAlerted = true;
+          }
+        } else {
+          hasAlerted = false;
+          document.getElementById('card').classList.remove('alert-hit');
+          document.getElementById('statusText').innerText = `監控中：距離目標價 ${target} 元還差 ${(price - target).toFixed(2)} 元`;
+        }
+      } catch (e) {
+        document.getElementById('statusText').innerText = "報價連線不穩，30 秒後自動重試...";
+      }
+    }
+
+    async function toggleMonitor() {
+      const btn = document.getElementById('toggleBtn');
+      const badge = document.getElementById('modeBadge');
+
+      if (!isMonitoring) {
+        if ("Notification" in window && Notification.permission !== "granted") {
+          await Notification.requestPermission();
+        }
+        isMonitoring = true;
+        hasAlerted = false;
+        btn.innerText = "停止盯盤";
+        btn.className = "btn btn-active";
+        badge.innerText = "監控中";
+        badge.style.background = "#10b981";
+        fetchPrice();
+        timer = setInterval(fetchPrice, 30000); // 每 30 秒自動檢查一次
+      } else {
+        isMonitoring = false;
+        clearInterval(timer);
+        btn.innerText = "開始自動盯盤";
+        btn.className = "btn btn-primary";
+        badge.innerText = "待機中";
+        badge.style.background = "#0284c7";
+        document.getElementById('statusText').innerText = "已暫停監控";
+      }
+    }
+
+    // 載入時先抓一次目前價格
+    fetchPrice();
+  </script>
+</body>
+</html>
