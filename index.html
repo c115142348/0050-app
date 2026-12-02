@@ -4,7 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>0050 盯盤小幫手</title>
-  <!-- 桌面圖示設定 (使用內嵌 SVG 圖示，免額外圖片檔) -->
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231e293b'/><text x='50' y='65' font-size='48' text-anchor='middle' fill='%2338bdf8' font-family='sans-serif' font-weight='bold'>50</text></svg>">
   <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231e293b'/><text x='50' y='65' font-size='48' text-anchor='middle' fill='%2338bdf8' font-family='sans-serif' font-weight='bold'>50</text></svg>">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -26,8 +25,9 @@
     .btn-primary { background: #38bdf8; color: #0f172a; }
     .btn-primary:active { transform: scale(0.98); }
     .btn-active { background: #10b981; color: #fff; }
-    .btn-test { background: #334155; color: #e2e8f0; font-size: 14px; padding: 12px; }
-    .status-bar { text-align: center; font-size: 13px; color: #94a3b8; margin-top: 12px; min-height: 20px; }
+    .btn-row { display: flex; gap: 8px; }
+    .btn-sub { flex: 1; background: #334155; color: #e2e8f0; font-size: 13px; padding: 12px 8px; border-radius: 12px; border: none; font-weight: bold; cursor: pointer; }
+    .status-bar { text-align: center; font-size: 13px; color: #94a3b8; margin-top: 12px; min-height: 20px; line-height: 1.5; }
     .alert-hit { animation: pulse 1s infinite; border-color: #ef4444 !important; }
     @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
   </style>
@@ -42,7 +42,7 @@
     <div class="price-box">
       <div class="stock-name">元大台灣50 (0050.TW)</div>
       <div class="current-price" id="priceDisplay">--.--</div>
-      <div class="update-time" id="timeDisplay">尚未更新報價</div>
+      <div class="update-time" id="timeDisplay">準備連線中...</div>
     </div>
 
     <div class="control-group">
@@ -51,7 +51,10 @@
     </div>
 
     <button class="btn btn-primary" id="toggleBtn" onclick="toggleMonitor()">開始自動盯盤</button>
-    <button class="btn btn-test" onclick="testAlert()">🔔 測試通知與提示音</button>
+    <div class="btn-row">
+      <button class="btn-sub" onclick="fetchPrice()">🔄 立即抓報價</button>
+      <button class="btn-sub" onclick="testAlert()">🔔 測試聲音通知</button>
+    </div>
 
     <div class="status-bar" id="statusText">點擊上方按鈕開啟通知權限並開始監控</div>
   </div>
@@ -61,7 +64,6 @@
     let timer = null;
     let hasAlerted = false;
 
-    // 產生清脆提示音 (免外部音效檔)
     function playBeep() {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
@@ -90,39 +92,70 @@
       if ("Notification" in window && Notification.permission !== "granted") {
         Notification.requestPermission();
       }
-      sendNotification("🚨 測試成功！", "當 0050 跌破目標價時，手機就會這樣通知你！");
+      sendNotification("🚨 測試成功！", "當 0050 跌破目標價時，就會這樣響起提示音並通知你！");
       document.getElementById('statusText').innerText = "✅ 已發送測試通知與提示音";
       setTimeout(() => document.getElementById('card').classList.remove('alert-hit'), 3000);
     }
 
+    // 雙備援抓價引擎：自動切換兩條報價線路
+    async function get0050Price() {
+      const targetUrl = 'https://query1.finance.yahoo.com/v8/finance/chart/0050.TW?interval=1m&range=1d';
+      
+      // 線路 1：corsproxy.io (速度最快)
+      try {
+        const res1 = await fetch(`https://corsproxy.io/?${encodeURIComponent(targetUrl)}`);
+        if (res1.ok) {
+          const data1 = await res1.json();
+          const p1 = data1?.chart?.result?.[0]?.meta?.regularMarketPrice;
+          if (p1) return p1;
+        }
+      } catch (e) {}
+
+      // 線路 2：allorigins (備援線路)
+      try {
+        const res2 = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`);
+        if (res2.ok) {
+          const json2 = await res2.json();
+          const data2 = JSON.parse(json2.contents);
+          const p2 = data2?.chart?.result?.[0]?.meta?.regularMarketPrice;
+          if (p2) return p2;
+        }
+      } catch (e) {}
+
+      // 線路 3：證交所官方即時行情介面 (TWSE MIS)
+      const twseUrl = 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_0050.tw';
+      const res3 = await fetch(`https://corsproxy.io/?${encodeURIComponent(twseUrl)}`);
+      const data3 = await res3.json();
+      const stockInfo = data3?.msgArray?.[0];
+      const priceStr = (stockInfo?.z && stockInfo.z !== '-') ? stockInfo.z : stockInfo?.y;
+      if (priceStr) return parseFloat(priceStr);
+
+      throw new Error("所有線路暫時忙碌");
+    }
+
     async function fetchPrice() {
       const target = parseFloat(document.getElementById('targetInput').value);
-      document.getElementById('statusText').innerText = "正在抓取最新報價...";
+      document.getElementById('statusText').innerText = "正在向市場抓取最新報價...";
       try {
-        // 透過公開代理抓取 Yahoo Finance 0050 即時報價
-        const url = `https://api.allorigins.win/get?url=${encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/0050.TW?interval=1m&range=1d')}`;
-        const res = await fetch(url);
-        const json = await res.json();
-        const data = JSON.parse(json.contents);
-        const price = data.chart.result[0].meta.regularMarketPrice;
-
+        const price = await get0050Price();
         document.getElementById('priceDisplay').innerText = price.toFixed(2);
         const now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-        document.getElementById('timeDisplay').innerText = `最後更新：${now}（每 30 秒自動刷新）`;
+        document.getElementById('timeDisplay').innerText = `最後更新：${now}`;
 
         if (price <= target) {
-          document.getElementById('statusText').innerHTML = `<span style="color:#f87171;font-weight:bold;">🔥 已觸發！目前 ${price} ≤ 目標 ${target} 元</span>`;
+          document.getElementById('statusText').innerHTML = `<span style="color:#f87171;font-weight:bold;">🔥 已觸發！目前 ${price.toFixed(2)} ≤ 目標 ${target} 元</span>`;
           if (!hasAlerted) {
-            sendNotification("🚨 0050 到價通知！", `目前價格 ${price} 元，已來到設定買點（≤ ${target} 元）`);
+            sendNotification("🚨 0050 到價通知！", `目前價格 ${price.toFixed(2)} 元，已來到設定買點（≤ ${target} 元）`);
             hasAlerted = true;
           }
         } else {
           hasAlerted = false;
           document.getElementById('card').classList.remove('alert-hit');
-          document.getElementById('statusText').innerText = `監控中：距離目標價 ${target} 元還差 ${(price - target).toFixed(2)} 元`;
+          document.getElementById('statusText').innerText = `正常連線：距離目標價 ${target} 元還差 ${(price - target).toFixed(2)} 元`;
         }
       } catch (e) {
-        document.getElementById('statusText').innerText = "報價連線不穩，30 秒後自動重試...";
+        document.getElementById('timeDisplay').innerText = "連線逾時，請按下方「立即抓報價」重試";
+        document.getElementById('statusText').innerText = "⚠️ 報價通道忙碌中，請確認網路並再試一次";
       }
     }
 
@@ -141,7 +174,7 @@
         badge.innerText = "監控中";
         badge.style.background = "#10b981";
         fetchPrice();
-        timer = setInterval(fetchPrice, 30000); // 每 30 秒自動檢查一次
+        timer = setInterval(fetchPrice, 30000);
       } else {
         isMonitoring = false;
         clearInterval(timer);
@@ -153,7 +186,6 @@
       }
     }
 
-    // 載入時先抓一次目前價格
     fetchPrice();
   </script>
 </body>
