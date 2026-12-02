@@ -42,7 +42,7 @@
     <div class="price-box">
       <div class="stock-name">元大台灣50 (0050.TW)</div>
       <div class="current-price" id="priceDisplay">--.--</div>
-      <div class="update-time" id="timeDisplay">點擊下方「立即抓報價」測試</div>
+      <div class="update-time" id="timeDisplay">讀取報價中...</div>
     </div>
 
     <div class="control-group">
@@ -52,11 +52,11 @@
 
     <button class="btn btn-primary" id="toggleBtn" onclick="toggleMonitor()">開始自動盯盤</button>
     <div class="btn-row">
-      <button class="btn-sub" onclick="fetchPrice()">🔄 立即抓報價</button>
+      <button class="btn-sub" onclick="fetchPrice()">🔄 立即刷新</button>
       <button class="btn-sub" onclick="testAlert()">🔔 測試聲音通知</button>
     </div>
 
-    <div class="status-bar" id="statusText">v3.0 準備就緒</div>
+    <div class="status-bar" id="statusText">v4.0 雲端直連版</div>
   </div>
 
   <script>
@@ -97,66 +97,17 @@
       setTimeout(() => document.getElementById('card').classList.remove('alert-hit'), 3000);
     }
 
-    // 附帶超時保護的 fetch 工具（避免卡死在連線中）
-    async function fetchWithTimeout(url, ms = 6000) {
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), ms);
-      try {
-        const response = await fetch(url, { signal: controller.signal });
-        clearTimeout(id);
-        return response;
-      } catch (err) {
-        clearTimeout(id);
-        throw err;
-      }
-    }
-
-    // 三重不同來源報價引擎（包含台灣證券交易所官方 OpenAPI）
-    async function get0050Price() {
-      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/0050.TW?interval=1m&range=1d&_=${Date.now()}`;
-
-      // 來源 1：CodeTabs 公開轉接（對 github.io 最友善）
-      try {
-        const res1 = await fetchWithTimeout(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(yahooUrl)}`, 5000);
-        if (res1.ok) {
-          const d1 = await res1.json();
-          const p1 = d1?.chart?.result?.[0]?.meta?.regularMarketPrice;
-          if (p1) return { price: p1, source: "Yahoo 即時" };
-        }
-      } catch (e) {}
-
-      // 來源 2：ThingProxy 轉接
-      try {
-        const res2 = await fetchWithTimeout(`https://thingproxy.freeboard.io/fetch/${yahooUrl}`, 5000);
-        if (res2.ok) {
-          const d2 = await res2.json();
-          const p2 = d2?.chart?.result?.[0]?.meta?.regularMarketPrice;
-          if (p2) return { price: p2, source: "Yahoo 備援" };
-        }
-      } catch (e) {}
-
-      // 來源 3：台灣證券交易所官方每日盤後行情（直接支援跨網域，絕不會被擋！）
-      const res3 = await fetchWithTimeout('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', 6000);
-      if (res3.ok) {
-        const list = await res3.json();
-        const item = list.find(s => s.Code === '0050');
-        if (item && item.ClosingPrice) {
-          return { price: parseFloat(item.ClosingPrice), source: "證交所官方" };
-        }
-      }
-
-      throw new Error("無法取得報價");
-    }
-
     async function fetchPrice() {
       const target = parseFloat(document.getElementById('targetInput').value);
-      document.getElementById('timeDisplay').innerText = "連線抓取中（最多 6 秒）...";
       try {
-        const result = await get0050Price();
-        const price = result.price;
+        // 直接讀取同網站的 price.json（加上時間戳避免舊快取）
+        const res = await fetch(`./price.json?t=${Date.now()}`);
+        if (!res.ok) throw new Error("尚未產生報價檔");
+        const data = await res.json();
+        const price = parseFloat(data.price);
+
         document.getElementById('priceDisplay').innerText = price.toFixed(2);
-        const now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-        document.getElementById('timeDisplay').innerText = `更新：${now}（${result.source}）`;
+        document.getElementById('timeDisplay').innerText = `報價時間：${data.time}（雲端自動更新）`;
 
         if (price <= target) {
           document.getElementById('statusText').innerHTML = `<span style="color:#f87171;font-weight:bold;">🔥 已觸發！目前 ${price.toFixed(2)} ≤ 目標 ${target} 元</span>`;
@@ -170,8 +121,8 @@
           document.getElementById('statusText').innerText = `監控正常：距離目標價 ${target} 元還差 ${(price - target).toFixed(2)} 元`;
         }
       } catch (e) {
-        document.getElementById('timeDisplay').innerText = "連線超時，請按「立即抓報價」重試";
-        document.getElementById('statusText').innerText = "⚠️ 網路通道忙碌中，請確認網路連線後重試";
+        document.getElementById('timeDisplay').innerText = "等待雲端首次抓取報價...";
+        document.getElementById('statusText').innerText = "請先到 GitHub Actions 按一次 Run workflow";
       }
     }
 
